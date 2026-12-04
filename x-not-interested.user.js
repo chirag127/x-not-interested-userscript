@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         X — Not interested quick button
 // @namespace    https://github.com/chirag127/userscripts
-// @version      1.0.0
-// @description  Add a one-click Not interested button beside each post's More menu on X.
+// @version      1.1.0
+// @description  Mark an X post Not interested and automatically choose This post isn't relevant.
 // @author       chirag127
 // @license      MIT
 // @match        https://x.com/*
@@ -22,6 +22,10 @@
   'use strict';
   if (document.getElementById('xni-style')) return;
   const label = 'Not interested in this post';
+  const reasonLabel = "This post isn't relevant";
+  const text = (node) => node.textContent.trim().replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
+  const reasonButtons = (root) => Array.from(root.querySelectorAll('button, [role="button"], [role="menuitem"]'))
+    .filter((node) => text(node) === reasonLabel);
   const style = document.createElement('style');
   style.id = 'xni-style';
   style.textContent = `
@@ -66,6 +70,11 @@
     active = true;
     button.setAttribute('aria-busy', 'true');
     const url = location.href;
+    // X can replace the article with feedback while retaining its timeline cell.
+    // Never search the whole timeline for a reason belonging to a different post.
+    const cell = post.closest('[data-testid="cellInnerDiv"]') || post;
+    const existingReasons = new Set(reasonButtons(cell));
+    let phase = 'menu';
     let finished = false;
     let timer;
     const observer = new MutationObserver(check);
@@ -83,7 +92,23 @@
     function cancel() { finish(); }
     function check() {
       if (finished) return;
-      if (!post.isConnected || !caret.isConnected || location.href !== url) {
+      if (location.href !== url) {
+        finish();
+        return;
+      }
+      if (phase === 'reason') {
+        if (!cell.isConnected || Array.from(cell.querySelectorAll('[data-testid="tweet"]')).some((node) => node !== post)) {
+          finish();
+          return;
+        }
+        const reasons = reasonButtons(cell).filter((node) => !existingReasons.has(node) && visible(node) &&
+          !node.disabled && node.getAttribute('aria-disabled') !== 'true');
+        if (reasons.length !== 1) return;
+        finish();
+        reasons[0].click();
+        return;
+      }
+      if (!post.isConnected || !caret.isConnected) {
         finish();
         return;
       }
@@ -92,14 +117,16 @@
       const menus = Array.from(document.querySelectorAll('[role="menu"]')).filter(visible);
       if (menus.length !== 1) return;
       const items = Array.from(menus[0].querySelectorAll('[role="menuitem"]')).filter(visible);
-      const item = items.find((node) => node.textContent.trim().replace(/\s+/g, ' ') === label);
+      const item = items.find((node) => text(node) === label);
       if (!item || item.getAttribute('aria-disabled') === 'true') return;
-      finish();
+      phase = 'reason';
+      clearTimeout(timer);
+      timer = setTimeout(() => finish('Not interested selected. No matching relevance option appeared for this post.'), 3000);
       item.click();
     }
     document.addEventListener('pointerdown', cancel, true);
     document.addEventListener('keydown', cancel, true);
-    observer.observe(document.body, { childList:true, subtree:true, attributes:true });
+    observer.observe(document.body, { childList:true, subtree:true, attributes:true, characterData:true });
     timer = setTimeout(() => finish('Not interested is unavailable for this post or language. Use the More menu.'), 2000);
     caret.click();
     check();
